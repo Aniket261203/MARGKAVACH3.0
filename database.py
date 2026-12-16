@@ -18,7 +18,7 @@ def is_cloud():
 
 
 def get_connection():
-    """Connects to configured PostgreSQL or the local SQLite database."""
+    """Connects to PostgreSQL in cloud or SQLite locally."""
     if is_cloud():
         import psycopg2
 
@@ -39,8 +39,9 @@ def get_connection():
     return conn
 
 
+@st.cache_resource
 def init_db():
-    """Initialises schema on PostgreSQL or SQLite."""
+    """Initialises schema once per Streamlit process."""
     cloud = is_cloud()
     conn = get_connection()
     try:
@@ -88,30 +89,33 @@ def init_db():
                     "ADD COLUMN source_type TEXT DEFAULT 'Uploaded Image'"
                 )
 
-        cursor.execute(
-            """
-            CREATE TABLE IF NOT EXISTS maintenance_actions (
-                action_id SERIAL PRIMARY KEY,
-                defect_id INTEGER REFERENCES detections (id),
-                assigned_agency TEXT,
-                action_status TEXT DEFAULT 'Queued',
-                notes TEXT,
-                updated_at TEXT
+        if cloud:
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS maintenance_actions (
+                    action_id SERIAL PRIMARY KEY,
+                    defect_id INTEGER REFERENCES detections (id),
+                    assigned_agency TEXT,
+                    action_status TEXT DEFAULT 'Queued',
+                    notes TEXT,
+                    updated_at TEXT
+                )
+                """
             )
-            """
-            if cloud
-            else """
-            CREATE TABLE IF NOT EXISTS maintenance_actions (
-                action_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                defect_id INTEGER,
-                assigned_agency TEXT,
-                action_status TEXT DEFAULT 'Queued',
-                notes TEXT,
-                updated_at TEXT,
-                FOREIGN KEY (defect_id) REFERENCES detections (id)
+        else:
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS maintenance_actions (
+                    action_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    defect_id INTEGER,
+                    assigned_agency TEXT,
+                    action_status TEXT DEFAULT 'Queued',
+                    notes TEXT,
+                    updated_at TEXT,
+                    FOREIGN KEY (defect_id) REFERENCES detections (id)
+                )
+                """
             )
-            """
-        )
         conn.commit()
     finally:
         conn.close()
@@ -122,9 +126,9 @@ def save_detection(data_dict):
     init_db()
     cloud = is_cloud()
     placeholder = "%s" if cloud else "?"
+    placeholders = ", ".join([placeholder] * 13)
     conn = get_connection()
     try:
-        placeholders = ", ".join([placeholder] * 13)
         conn.cursor().execute(
             f"""
             INSERT INTO detections (
@@ -214,4 +218,4 @@ def load_all_detections():
 
 if __name__ == "__main__":
     init_db()
-    print(f"SQLite/PostgreSQL database initialised at {DB_PATH}")
+    print(f"Database initialized at {DB_PATH}")
