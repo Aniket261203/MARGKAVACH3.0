@@ -1,0 +1,23 @@
+version: "1.0"
+reference_standard: "IRC:82-2023"
+confidence_threshold: 0.40
+priorities:
+  P0:
+    name: "P0 - Urgent Safety Hazard"
+    target_sla_hours: 24
+    color: "#FF4B4B"
+  P1:
+    name: "P1 - High Priority"
+    target_sla_hours: 72
+    color: "#FFA500"
+  P2:
+    name: "P2 - Medium Priority"
+    target_sla_hours: 168
+    color: "#1E90FF"
+  P3:
+    name: "P3 - Low / Monitor"
+    target_sla_hours: 720
+    color: "#28A745"
+high_priority_road_classes:
+  - "National Highway (NH)"
+  - "State Highway (SH)"
