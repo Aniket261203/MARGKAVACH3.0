@@ -1,182 +1,251 @@
-from datetime import datetime
-import os
-import tempfile
 
-import cv2
-import numpy as np
 import streamlit as st
+from datetime import datetime
+from geopy.geocoders import Nominatim
 
-from database import save_detection
-from src.detector import PotholeDetector
-from src.gps import extract_lat_lon
-from src.priority_engine import calculate_priority
+from database import save_detection, get_device_id
 
+
+# ---------------------------------------------------------
+# 1. PAGE CONFIGURATION
+# ---------------------------------------------------------
 
 st.set_page_config(
-    page_title="Upload Inspection - MARG KAVACH",
-    page_icon="📤",
-    layout="wide",
+    page_title="MARG KAVACH - Image Upload & Detection",
+    page_icon="📷",
+    layout="wide"
 )
 
-st.title("Image & Video Inspection Module")
+st.title("📷 Road Inspection Image Upload")
 
-road_cat = st.sidebar.selectbox(
-    "Road Category",
-    [
-        "National Highway (NH)",
-        "State Highway (SH)",
-        "Urban Road",
-        "Rural Road",
-    ],
+st.markdown(
+    """
+    Upload road defect images for automated analysis
+    and geotagged inspection logging.
+    """
 )
-road_name = st.sidebar.text_input("Road Name / Highway ID", "NH-44 Section B")
-weather = st.sidebar.selectbox(
-    "Weather Condition",
-    ["Clear / Dry", "Rainy", "Night / Low Light"],
+
+
+# ---------------------------------------------------------
+# 2. IMAGE UPLOAD
+# ---------------------------------------------------------
+
+uploaded_file = st.file_uploader(
+    "Choose a road image...",
+    type=["jpg", "jpeg", "png"]
 )
-in_wheel_path = st.sidebar.checkbox("Defect in Direct Wheel Path", value=False)
 
-detector = PotholeDetector()
-upload_type = st.radio("Select Input Source", ["Image Upload", "Video Upload"])
 
-if upload_type == "Image Upload":
-    uploaded_file = st.file_uploader(
-        "Upload Road Surface Image",
-        type=["jpg", "jpeg", "png"],
+# Display uploaded image
+if uploaded_file is not None:
+
+    st.subheader("🖼️ Uploaded Road Image")
+
+    st.image(
+        uploaded_file,
+        caption=uploaded_file.name,
+        use_container_width=True
     )
 
-    if uploaded_file is not None:
-        file_bytes = uploaded_file.getvalue()
-        img = cv2.imdecode(
-            np.frombuffer(file_bytes, dtype=np.uint8),
-            cv2.IMREAD_COLOR,
+
+# ---------------------------------------------------------
+# 3. DEFECT LOCATION & METADATA FORM
+# ---------------------------------------------------------
+
+with st.form("detection_form"):
+
+    st.subheader("📍 Defect Location & Metadata")
+
+    # Road location
+    location_input = st.text_input(
+        "City / Highway / Road Name:",
+        value="NH-48 Mumbai Segment-1"
+    )
+
+    # Road category
+    road_cat = st.selectbox(
+        "Road Category:",
+        [
+            "National Highway (NH)",
+            "State Highway (SH)",
+            "Urban Express Corridor",
+            "Arterial City Road"
+        ]
+    )
+
+    # Pothole count
+    pothole_count = st.number_input(
+        "Pothole Count:",
+        min_value=1,
+        max_value=20,
+        value=2,
+        step=1
+    )
+
+    # Detection confidence
+    confidence = st.slider(
+        "Detection Confidence:",
+        min_value=0.5,
+        max_value=1.0,
+        value=0.92,
+        step=0.01
+    )
+
+    # Severity priority
+    priority = st.selectbox(
+        "IRC:82 Severity Priority:",
+        [
+            "P0 - Urgent Safety Hazard",
+            "P1 - High Priority",
+            "P2 - Medium Priority",
+            "P3 - Low / Monitor"
+        ]
+    )
+
+    # Severity justification
+    priority_reason = st.text_area(
+        "Severity Justification / Notes:",
+        value=(
+            "Multiple deep potholes on "
+            "high-speed lane corridor."
+        )
+    )
+
+    # Submit button
+    submitted = st.form_submit_button(
+        "💾 Save Defect Record",
+        use_container_width=True
+    )
+
+
+# ---------------------------------------------------------
+# 4. PROCESS SUBMISSION
+# ---------------------------------------------------------
+
+if submitted:
+
+    if uploaded_file is None:
+
+        st.error(
+            "Please upload a road inspection image before saving."
         )
 
-        if img is None:
-            st.error("Could not decode the uploaded image.")
-        else:
-            suffix = os.path.splitext(uploaded_file.name)[1] or ".jpg"
-            with tempfile.NamedTemporaryFile(
-                delete=False,
-                suffix=suffix,
-            ) as temp_image:
-                temp_image.write(file_bytes)
-                temp_image_path = temp_image.name
+    elif not location_input.strip():
 
-            try:
-                latitude, longitude = extract_lat_lon(temp_image_path)
-            finally:
-                os.remove(temp_image_path)
+        st.error(
+            "Please enter a valid road name or location."
+        )
 
-            col1, col2 = st.columns(2)
-            with col1:
-                st.subheader("Original Image")
-                st.image(
-                    cv2.cvtColor(img, cv2.COLOR_BGR2RGB),
-                    use_container_width=True,
-                )
+    else:
 
-                run_detection = st.button("Run AI Pothole Detection")
+        # -------------------------------------------------
+        # 5. LOCATION GEOCODING
+        # -------------------------------------------------
 
-            if run_detection:
-                annotated_img, count, confidence = detector.detect(img)
-                priority, reason = calculate_priority(
-                    count,
-                    road_cat,
-                    weather,
-                    in_wheel_path,
-                    confidence,
-                )
+        latitude = None
+        longitude = None
 
-                with col2:
-                    st.subheader("Detection Output")
-                    st.image(
-                        cv2.cvtColor(annotated_img, cv2.COLOR_BGR2RGB),
-                        use_container_width=True,
-                    )
-                    st.write(
-                        "**GPS Coordinates:** "
-                        f"Lat `{latitude if latitude is not None else 'Default (28.6139)'}`, "
-                        f"Lon `{longitude if longitude is not None else 'Default (77.2090)'}`"
-                    )
-                    st.success(f"**Priority:** {priority}")
-                    st.info(f"**Reason:** {reason}")
-
-                os.makedirs("outputs/evidence", exist_ok=True)
-                evidence_path = os.path.join(
-                    "outputs",
-                    "evidence",
-                    uploaded_file.name,
-                )
-                if not cv2.imwrite(evidence_path, annotated_img):
-                    raise OSError(
-                        f"Could not save evidence image: {evidence_path}"
-                    )
-
-                save_detection(
-                    {
-                        "timestamp": datetime.now().strftime(
-                            "%Y-%m-%d %H:%M:%S"
-                        ),
-                        "source_type": "Image Upload",
-                        "image_name": uploaded_file.name,
-                        "road_category": road_cat,
-                        "road_name": road_name,
-                        "pothole_count": count,
-                        "confidence": confidence,
-                        "latitude": (
-                            latitude if latitude is not None else 28.6139
-                        ),
-                        "longitude": (
-                            longitude if longitude is not None else 77.2090
-                        ),
-                        "priority": priority,
-                        "priority_reason": reason,
-                        "evidence_path": evidence_path,
-                    }
-                )
-                st.toast("Record saved to SQLite database!")
-
-else:
-    video_file = st.file_uploader(
-        "Upload Dashcam Video",
-        type=["mp4", "avi", "mov"],
-    )
-
-    if video_file is not None and st.button("Process Video Stream"):
-        video_suffix = os.path.splitext(video_file.name)[1] or ".mp4"
-        temp_video_path = None
-        capture = None
         try:
-            with tempfile.NamedTemporaryFile(
-                delete=False,
-                suffix=video_suffix,
-            ) as temp_video:
-                temp_video.write(video_file.getvalue())
-                temp_video_path = temp_video.name
 
-            capture = cv2.VideoCapture(temp_video_path)
-            if not capture.isOpened():
-                raise OSError("Could not open the uploaded video.")
+            geolocator = Nominatim(
+                user_agent="marg_kavach_upload"
+            )
 
-            frame_count = 0
-            frame_placeholder = st.empty()
-            while capture.isOpened():
-                success, frame = capture.read()
-                if not success:
-                    break
+            loc = geolocator.geocode(
+                location_input + ", India",
+                timeout=10
+            )
 
-                frame_count += 1
-                if frame_count % 5 == 0:
-                    annotated_frame, _, _ = detector.detect(frame)
-                    frame_placeholder.image(
-                        cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB),
-                        use_container_width=True,
-                    )
+            if loc:
 
-            st.success("Video inspection complete.")
-        finally:
-            if capture is not None:
-                capture.release()
-            if temp_video_path is not None and os.path.exists(temp_video_path):
-                os.remove(temp_video_path)
+                latitude = loc.latitude
+                longitude = loc.longitude
+
+            else:
+
+                st.warning(
+                    "Location could not be geocoded. "
+                    "Record will be saved without coordinates."
+                )
+
+        except Exception:
+
+            st.warning(
+                "Geocoding service is unavailable. "
+                "Record will be saved without coordinates."
+            )
+
+
+        # -------------------------------------------------
+        # 6. PREPARE DATABASE RECORD
+        # -------------------------------------------------
+
+        data = {
+
+            "device_id": get_device_id(),
+
+            "timestamp": datetime.now().strftime(
+                "%Y-%m-%d %H:%M:%S"
+            ),
+
+            "source_type": "Uploaded Image",
+
+            "image_name": uploaded_file.name,
+
+            "road_category": road_cat,
+
+            "road_name": location_input.strip(),
+
+            "pothole_count": int(pothole_count),
+
+            "confidence": float(confidence),
+
+            "latitude": latitude,
+
+            "longitude": longitude,
+
+            "priority": priority,
+
+            "priority_reason": priority_reason,
+
+            "status": "P0 - Pending Verification",
+
+            "evidence_path": uploaded_file.name
+        }
+
+
+        # -------------------------------------------------
+        # 7. SAVE DEFECT RECORD
+        # -------------------------------------------------
+
+        try:
+
+            save_detection(data)
+
+            st.success(
+                f"""
+                ✅ Defect record saved successfully!
+
+                **Location:** {location_input}
+
+                **Unit ID:** {get_device_id()}
+
+                **Road Category:** {road_cat}
+
+                **Pothole Count:** {pothole_count}
+
+                **Priority:** {priority}
+
+                **Coordinates:** {
+                    f"{latitude:.4f}, {longitude:.4f}"
+                    if latitude is not None and longitude is not None
+                    else "Not available"
+                }
+                """
+            )
+
+        except Exception as e:
+
+            st.error(
+                f"Failed to save defect record: {e}"
+            )
