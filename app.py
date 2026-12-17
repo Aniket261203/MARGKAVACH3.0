@@ -10,7 +10,7 @@ from database import (
 
 
 # ---------------------------------------------------------
-# Page Configuration
+# 1. PAGE CONFIGURATION
 # ---------------------------------------------------------
 
 st.set_page_config(
@@ -22,14 +22,14 @@ st.set_page_config(
 
 
 # ---------------------------------------------------------
-# Initialise Database
+# 2. INITIALISE DATABASE
 # ---------------------------------------------------------
 
 init_db()
 
 
 # ---------------------------------------------------------
-# Sidebar Controls & Device Settings
+# 3. SIDEBAR CONTROLS & DEVICE SETTINGS
 # ---------------------------------------------------------
 
 st.sidebar.title("🛡️ MARG KAVACH")
@@ -66,7 +66,7 @@ st.session_state["device_id"] = (
 
 
 # ---------------------------------------------------------
-# Data Visibility Mode
+# 4. DATA VISIBILITY MODE
 # ---------------------------------------------------------
 
 view_mode = st.sidebar.radio(
@@ -82,6 +82,7 @@ view_mode = st.sidebar.radio(
     )
 )
 
+
 show_all = (
     view_mode == "All Units (Global Admin View)"
 )
@@ -90,26 +91,30 @@ st.session_state["show_all_data"] = show_all
 
 
 # ---------------------------------------------------------
-# Active Unit Information
+# 5. ACTIVE UNIT INFORMATION
 # ---------------------------------------------------------
 
 st.sidebar.markdown("---")
 
+active_id = st.session_state["device_id"]
+
+mode_label = (
+    "🌐 Global Admin"
+    if show_all
+    else "🔒 Local Unit Only"
+)
+
 st.sidebar.info(
     f"""
-    **Active ID:** `{st.session_state["device_id"]}`
+    **Active ID:** `{active_id}`
 
-    **Mode:** {
-        '🌐 Global Admin'
-        if show_all
-        else '🔒 Local Unit Only'
-    }
+    **Mode:** {mode_label}
     """
 )
 
 
 # ---------------------------------------------------------
-# Main Page Dashboard Overview
+# 6. MAIN DASHBOARD OVERVIEW
 # ---------------------------------------------------------
 
 st.title(
@@ -134,7 +139,7 @@ st.markdown(
 
 
 # ---------------------------------------------------------
-# Load Detection Records
+# 7. LOAD DETECTION RECORDS
 # ---------------------------------------------------------
 
 df = load_all_detections(
@@ -143,17 +148,19 @@ df = load_all_detections(
 
 
 # ---------------------------------------------------------
-# Key Metrics Overview
+# 8. KEY METRICS OVERVIEW
 # ---------------------------------------------------------
 
 col1, col2, col3, col4 = st.columns(4)
 
 
-# Total Defects
+# Total Defects Recorded
 with col1:
 
     total_defects = (
-        len(df) if not df.empty else 0
+        len(df)
+        if not df.empty
+        else 0
     )
 
     st.metric(
@@ -162,7 +169,7 @@ with col1:
     )
 
 
-# Urgent Hazards
+# Urgent Hazards (P0)
 with col2:
 
     p0_count = (
@@ -184,7 +191,7 @@ with col2:
     )
 
 
-# Total Potholes
+# Total Potholes Counted
 with col3:
 
     potholes_sum = (
@@ -225,13 +232,13 @@ st.markdown("---")
 
 
 # ---------------------------------------------------------
-# Recent Inspection Logs
+# 9. RECENT INSPECTION LOGS
 # ---------------------------------------------------------
 
 unit_label = (
     "Global View"
     if show_all
-    else f"Unit: {st.session_state['device_id']}"
+    else f"Unit: {active_id}"
 )
 
 st.subheader(
@@ -252,11 +259,11 @@ if not df.empty:
         "status"
     ]
 
-    # Keep only columns available in the database
+    # Select only columns available in the database
     available_columns = [
-        col
-        for col in display_columns
-        if col in df.columns
+        column
+        for column in display_columns
+        if column in df.columns
     ]
 
     st.dataframe(
@@ -272,3 +279,15 @@ else:
         "Upload an image or start live monitoring "
         "to log data!"
     )
+
+
+# ---------------------------------------------------------
+# 10. DASHBOARD FOOTER
+# ---------------------------------------------------------
+
+st.markdown("---")
+
+st.caption(
+    "MARG KAVACH | AI-Based Road Defect Inspection "
+    "& Maintenance Monitoring System"
+)
