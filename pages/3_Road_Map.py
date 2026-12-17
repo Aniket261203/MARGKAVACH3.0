@@ -1,74 +1,128 @@
-import html
-
 import folium
 import pandas as pd
 import streamlit as st
+from geopy.geocoders import Nominatim
 from streamlit_folium import st_folium
 
 from database import load_all_detections
 
 
 st.set_page_config(
-    page_title="Road Map - MARG KAVACH",
-    page_icon="🗺️",
+    page_title="MARG KAVACH - GIS Road Map",
     layout="wide",
 )
 
-st.title("Interactive Geotagged Road Hazard Map")
+st.title("🗺️ Interactive GIS Defect Map")
+st.markdown(
+    "Geotagged pothole inspection map aligned with "
+    "IRC:82-2023 priority categories."
+)
 
 df = load_all_detections()
-if df.empty:
-    st.warning(
-        "No defect records found in the database. "
-        "Run an inspection to populate the map."
-    )
-else:
-    valid_df = df.dropna(subset=["latitude", "longitude"]).copy()
-    valid_df["latitude"] = pd.to_numeric(
-        valid_df["latitude"],
-        errors="coerce",
-    )
-    valid_df["longitude"] = pd.to_numeric(
-        valid_df["longitude"],
-        errors="coerce",
-    )
-    valid_df = valid_df.dropna(subset=["latitude", "longitude"])
 
-    if valid_df.empty:
-        st.info("No GPS coordinates available in defect records.")
-    else:
-        average_latitude = valid_df["latitude"].mean()
-        average_longitude = valid_df["longitude"].mean()
-        road_map = folium.Map(
-            location=[average_latitude, average_longitude],
-            zoom_start=12,
-        )
-        colors = {
-            "P0 - Urgent Safety Hazard": "red",
-            "P1 - High Priority": "orange",
-            "P2 - Medium Priority": "blue",
-            "P3 - Low / Monitor": "green",
-        }
+# 1. Location & Highway Search with Auto-Geocoding
+st.subheader("🔍 Search Location / Highway")
+search_query = st.text_input(
+    "Enter Highway or City "
+    "(e.g., 'NH-44 Punjab', 'NH-48 Mumbai', 'Bangalore', 'Jaipur'):",
+    placeholder="e.g. NH-44, Karnal, Haryana",
+)
 
-        for _, row in valid_df.iterrows():
-            priority = str(row["priority"])
-            road_name = html.escape(str(row["road_name"] or ""))
-            road_category = html.escape(str(row["road_category"] or ""))
-            status = html.escape(str(row["status"] or ""))
-            popup_html = (
-                f"<b>Defect ID:</b> #{int(row['id'])}<br>"
-                f"<b>Priority:</b> {html.escape(priority)}<br>"
-                f"<b>Road:</b> {road_name} ({road_category})<br>"
-                f"<b>Potholes:</b> {int(row['pothole_count'])}<br>"
-                f"<b>Status:</b> {status}"
+search_lat, search_lon = None, None
+if search_query:
+    try:
+        geolocator = Nominatim(user_agent="marg_kavach_pothole_app")
+        location = geolocator.geocode(f"{search_query}, India")
+        if location:
+            search_lat = location.latitude
+            search_lon = location.longitude
+            st.success(
+                f"📍 Found location: **{location.address}** "
+                f"({search_lat:.4f}, {search_lon:.4f})"
             )
-            folium.Marker(
-                location=[row["latitude"], row["longitude"]],
-                popup=folium.Popup(popup_html, max_width=300),
-                icon=folium.Icon(
-                    color=colors.get(priority, "gray"),
-                    icon="exclamation-sign",
-                ),
-            ).add_to(road_map)
+        else:
+            st.warning(
+                f"Could not automatically locate '{search_query}'. "
+                "Showing the default map view."
+            )
+    except Exception:
+        st.info("Geocoding service unavailable or rate limited.")
 
-        st_folium(road_map, width=1200, height=550)
+# 2. Determine Map Center Dynamically
+map_center = [20.5937, 78.9629]
+zoom_start = 5
+
+if search_lat is not None and search_lon is not None:
+    map_center = [search_lat, search_lon]
+    zoom_start = 12
+elif not df.empty and {"latitude", "longitude"}.issubset(df.columns):
+    valid_coords = df.dropna(subset=["latitude", "longitude"]).copy()
+    valid_coords["latitude"] = pd.to_numeric(
+        valid_coords["latitude"], errors="coerce"
+    )
+    valid_coords["longitude"] = pd.to_numeric(
+        valid_coords["longitude"], errors="coerce"
+    )
+    valid_coords = valid_coords.dropna(subset=["latitude", "longitude"])
+
+    if not valid_coords.empty:
+        map_center = [
+            valid_coords["latitude"].mean(),
+            valid_coords["longitude"].mean(),
+        ]
+        zoom_start = 10
+
+m = folium.Map(
+    location=map_center,
+    zoom_start=zoom_start,
+    tiles="OpenStreetMap",
+)
+
+# 3. Add Severity-Coded Markers to Map
+def get_marker_color(priority):
+    priority_str = str(priority).upper()
+    if "P0" in priority_str:
+        return "red"
+    if "P1" in priority_str:
+        return "orange"
+    if "P2" in priority_str:
+        return "yellow"
+    return "green"
+
+
+if not df.empty:
+    for _, row in df.iterrows():
+        lat = pd.to_numeric(row.get("latitude"), errors="coerce")
+        lon = pd.to_numeric(row.get("longitude"), errors="coerce")
+
+        if pd.isna(lat) or pd.isna(lon) or lat == 0 or lon == 0:
+            continue
+
+        color = get_marker_color(row.get("priority", "P3"))
+        popup_html = f"""
+        <div>
+          <h4><b>Defect #{row.get("id", "N/A")}</b></h4>
+          <b>Road:</b> {row.get("road_name", "Unknown")}<br>
+          <b>Category:</b> {row.get("road_category", "N/A")}<br>
+          <b>Potholes Count:</b> {row.get("pothole_count", 1)}<br>
+          <b>Priority:</b> <span>{row.get("priority", "N/A")}</span><br>
+          <b>Status:</b> {row.get("status", "Pending")}<br>
+          <small>{row.get("timestamp", "")}</small>
+        </div>
+        """
+        folium.Marker(
+            location=[lat, lon],
+            popup=folium.Popup(popup_html, max_width=250),
+            tooltip=(
+                f"{row.get('road_name', 'Road Defect')} - "
+                f"{row.get('priority', '')}"
+            ),
+            icon=folium.Icon(
+                color=color,
+                icon="exclamation-triangle",
+                prefix="fa",
+            ),
+        ).add_to(m)
+
+# 4. Render Map in Streamlit
+st_folium(m, width=1200, height=600)
