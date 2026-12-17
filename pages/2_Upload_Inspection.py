@@ -1,13 +1,15 @@
 
 import streamlit as st
+import re
 from datetime import datetime
+
 from geopy.geocoders import Nominatim
 
 from database import save_detection, get_device_id
 
 
 # ---------------------------------------------------------
-# 1. PAGE CONFIGURATION
+# Page Configuration
 # ---------------------------------------------------------
 
 st.set_page_config(
@@ -16,18 +18,23 @@ st.set_page_config(
     layout="wide"
 )
 
+
+# ---------------------------------------------------------
+# Page Header
+# ---------------------------------------------------------
+
 st.title("📷 Road Inspection Image Upload")
 
 st.markdown(
     """
-    Upload road defect images for automated analysis
-    and geotagged inspection logging.
+    Upload road defect images for inspection, location
+    tagging and maintenance record management.
     """
 )
 
 
 # ---------------------------------------------------------
-# 2. IMAGE UPLOAD
+# Image Upload
 # ---------------------------------------------------------
 
 uploaded_file = st.file_uploader(
@@ -35,45 +42,114 @@ uploaded_file = st.file_uploader(
     type=["jpg", "jpeg", "png"]
 )
 
-
-# Display uploaded image
 if uploaded_file is not None:
-
-    st.subheader("🖼️ Uploaded Road Image")
 
     st.image(
         uploaded_file,
-        caption=uploaded_file.name,
+        caption="Uploaded Road Inspection Image",
         use_container_width=True
     )
 
 
 # ---------------------------------------------------------
-# 3. DEFECT LOCATION & METADATA FORM
+# Location Geocoding Function
+# ---------------------------------------------------------
+
+def geocode_location(query):
+    """
+    Attempts to find geographical coordinates using
+    OpenStreetMap Nominatim.
+
+    Uses progressive search candidates for road names
+    and highway locations.
+
+    Returns:
+        latitude, longitude, address
+    """
+
+    if not query or not query.strip():
+        return None, None, ""
+
+    geolocator = Nominatim(
+        user_agent="marg_kavach_upload_v2",
+        timeout=10
+    )
+
+    # Remove segment and kilometre references
+    cleaned_query = re.sub(
+        r"(?i)\b(segment|seg|km|part|section)[-\s]*\d+",
+        "",
+        query
+    ).strip()
+
+    # Progressive fallback candidates
+    candidates = [
+        query.strip(),
+        cleaned_query,
+        cleaned_query.split()[0]
+        if cleaned_query.split()
+        else ""
+    ]
+
+    # Remove duplicate and empty candidates
+    candidates = list(dict.fromkeys(
+        candidate for candidate in candidates
+        if candidate
+    ))
+
+    for candidate in candidates:
+
+        try:
+
+            location = geolocator.geocode(
+                candidate + ", India"
+            )
+
+            if location is None:
+                location = geolocator.geocode(candidate)
+
+            if location:
+
+                return (
+                    location.latitude,
+                    location.longitude,
+                    location.address
+                )
+
+        except Exception:
+            continue
+
+    return None, None, ""
+
+
+# ---------------------------------------------------------
+# Defect Location & Metadata Form
 # ---------------------------------------------------------
 
 with st.form("detection_form"):
 
     st.subheader("📍 Defect Location & Metadata")
 
-    # Road location
+    # Road Location
     location_input = st.text_input(
         "City / Highway / Road Name:",
         value="NH-48 Mumbai Segment-1"
     )
 
-    # Road category
+    # Road Category
     road_cat = st.selectbox(
         "Road Category:",
         [
             "National Highway (NH)",
             "State Highway (SH)",
             "Urban Express Corridor",
-            "Arterial City Road"
+            "Arterial City Road",
+            "Rural Road",
+            "Other Road"
         ]
     )
 
-    # Pothole count
+    # Pothole Count
     pothole_count = st.number_input(
         "Pothole Count:",
         min_value=1,
@@ -82,7 +158,7 @@ with st.form("detection_form"):
         step=1
     )
 
-    # Detection confidence
+    # Detection Confidence
     confidence = st.slider(
         "Detection Confidence:",
         min_value=0.5,
@@ -91,9 +167,9 @@ with st.form("detection_form"):
         step=0.01
     )
 
-    # Severity priority
+    # Severity Priority
     priority = st.selectbox(
-        "IRC:82 Severity Priority:",
+        "Severity Priority:",
         [
             "P0 - Urgent Safety Hazard",
             "P1 - High Priority",
@@ -102,7 +178,7 @@ with st.form("detection_form"):
         ]
     )
 
-    # Severity justification
+    # Severity Justification
     priority_reason = st.text_area(
         "Severity Justification / Notes:",
         value=(
@@ -111,15 +187,46 @@ with st.form("detection_form"):
         )
     )
 
-    # Submit button
+    # -----------------------------------------------------
+    # Manual GPS Coordinates
+    # -----------------------------------------------------
+
+    st.markdown("---")
+
+    st.markdown(
+        "**Manual Coordinates (Optional Override):**"
+    )
+
+    col_lat, col_lon = st.columns(2)
+
+    with col_lat:
+
+        manual_lat = st.number_input(
+            "Latitude:",
+            value=0.0,
+            min_value=-90.0,
+            max_value=90.0,
+            format="%.6f"
+        )
+
+    with col_lon:
+
+        manual_lon = st.number_input(
+            "Longitude:",
+            value=0.0,
+            min_value=-180.0,
+            max_value=180.0,
+            format="%.6f"
+        )
+
+    # Submit Button
     submitted = st.form_submit_button(
-        "💾 Save Defect Record",
-        use_container_width=True
+        "Save Defect Record"
     )
 
 
 # ---------------------------------------------------------
-# 4. PROCESS SUBMISSION
+# Process Submitted Inspection Record
 # ---------------------------------------------------------
 
 if submitted:
@@ -127,7 +234,7 @@ if submitted:
     if uploaded_file is None:
 
         st.error(
-            "Please upload a road inspection image before saving."
+            "Please upload a road inspection image first."
         )
 
     elif not location_input.strip():
@@ -139,53 +246,74 @@ if submitted:
     else:
 
         # -------------------------------------------------
-        # 5. LOCATION GEOCODING
+        # 1. Resolve GPS Coordinates
         # -------------------------------------------------
 
         latitude = None
         longitude = None
+        geo_address = ""
 
-        try:
+        # Check manual coordinate input
+        manual_coordinates_entered = (
+            manual_lat != 0.0 or manual_lon != 0.0
+        )
 
-            geolocator = Nominatim(
-                user_agent="marg_kavach_upload"
-            )
+        if manual_coordinates_entered:
 
-            loc = geolocator.geocode(
-                location_input + ", India",
-                timeout=10
-            )
+            if manual_lat == 0.0 or manual_lon == 0.0:
 
-            if loc:
+                st.error(
+                    "Please enter both latitude and longitude "
+                    "for manual GPS coordinates."
+                )
 
-                latitude = loc.latitude
-                longitude = loc.longitude
+                st.stop()
 
             else:
 
-                st.warning(
-                    "Location could not be geocoded. "
-                    "Record will be saved without coordinates."
+                latitude = manual_lat
+                longitude = manual_lon
+
+        else:
+
+            # Automatic geocoding
+            with st.spinner(
+                "Finding geographical coordinates..."
+            ):
+
+                latitude, longitude, geo_address = (
+                    geocode_location(location_input)
                 )
 
-        except Exception:
+        # -------------------------------------------------
+        # 2. Handle Geocoding Failure
+        # -------------------------------------------------
+
+        if latitude is None or longitude is None:
 
             st.warning(
-                "Geocoding service is unavailable. "
-                "Record will be saved without coordinates."
+                f"Could not find exact coordinates for "
+                f"'{location_input}'. The record will be "
+                "saved without GPS coordinates. Please add "
+                "manual coordinates for GIS mapping."
             )
 
+        else:
+
+            st.success(
+                f"Location identified: {geo_address}"
+            )
 
         # -------------------------------------------------
-        # 6. PREPARE DATABASE RECORD
+        # 3. Prepare Detection Data
         # -------------------------------------------------
 
         data = {
 
             "device_id": get_device_id(),
 
-            "timestamp": datetime.now().strftime(
-                "%Y-%m-%d %H:%M:%S"
+            "timestamp": datetime.now().astimezone().strftime(
+                "%Y-%m-%d %H:%M:%S %z"
             ),
 
             "source_type": "Uploaded Image",
@@ -213,9 +341,8 @@ if submitted:
             "evidence_path": uploaded_file.name
         }
 
-
         # -------------------------------------------------
-        # 7. SAVE DEFECT RECORD
+        # 4. Save Record to Database
         # -------------------------------------------------
 
         try:
@@ -223,29 +350,53 @@ if submitted:
             save_detection(data)
 
             st.success(
+                f"✅ Defect record saved successfully "
+                f"for **{location_input}**!"
+            )
+
+            st.markdown(
                 f"""
-                ✅ Defect record saved successfully!
+                **Inspection Details**
 
-                **Location:** {location_input}
-
-                **Unit ID:** {get_device_id()}
-
-                **Road Category:** {road_cat}
-
-                **Pothole Count:** {pothole_count}
-
-                **Priority:** {priority}
-
-                **Coordinates:** {
-                    f"{latitude:.4f}, {longitude:.4f}"
-                    if latitude is not None and longitude is not None
-                    else "Not available"
-                }
+                - Unit ID: `{get_device_id()}`
+                - Road Category: {road_cat}
+                - Pothole Count: {pothole_count}
+                - Priority: {priority}
+                - Confidence: {confidence:.2f}
                 """
             )
+
+            if latitude is not None and longitude is not None:
+
+                st.markdown(
+                    f"""
+                    **GPS Coordinates:**  
+                    `{latitude:.6f}, {longitude:.6f}`
+                    """
+                )
+
+            else:
+
+                st.info(
+                    "GPS coordinates are unavailable. "
+                    "This record will not appear as a "
+                    "geotagged marker on the GIS map."
+                )
 
         except Exception as e:
 
             st.error(
-                f"Failed to save defect record: {e}"
+                f"Failed to save inspection record: {e}"
             )
+
+
+# ---------------------------------------------------------
+# Footer
+# ---------------------------------------------------------
+
+st.markdown("---")
+
+st.caption(
+    "MARG KAVACH | AI-Based Road Inspection "
+    "& Pothole Maintenance Management System"
+)
