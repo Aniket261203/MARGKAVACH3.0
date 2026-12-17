@@ -1,72 +1,69 @@
 
 import streamlit as st
 import pandas as pd
+import os
 
-from database import (
-    init_db,
-    load_all_detections,
-    get_device_id
-)
+from database import init_db, load_all_detections, get_device_id
 
 
 # ---------------------------------------------------------
-# 1. PAGE CONFIGURATION
+# Page Configuration
 # ---------------------------------------------------------
+
+LOGO_PATH = "logo.png"
 
 st.set_page_config(
     page_title="MARG KAVACH - AI Pothole Detection",
-    page_icon="🛣️",
+    page_icon=LOGO_PATH if os.path.exists(LOGO_PATH) else "🛣️",
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
 
 # ---------------------------------------------------------
-# 2. INITIALISE DATABASE
+# Database Initialization
 # ---------------------------------------------------------
 
 init_db()
 
 
 # ---------------------------------------------------------
-# 3. SIDEBAR CONTROLS & DEVICE SETTINGS
+# Sidebar: Logo and Device Settings
 # ---------------------------------------------------------
 
+if os.path.exists(LOGO_PATH):
+    st.sidebar.image(
+        LOGO_PATH,
+        use_container_width=True
+    )
+
 st.sidebar.title("🛡️ MARG KAVACH")
-
-st.sidebar.markdown(
-    "**AI Road Defect Inspection System**"
-)
-
+st.sidebar.markdown("**AI Road Defect Inspection System**")
 st.sidebar.markdown("---")
 
 st.sidebar.subheader("📱 Device & Unit Settings")
 
-
-# Retrieve or generate default unit ID
+# Retrieve or generate the default Unit ID
 current_unit_id = get_device_id()
 
-
-# Custom Inspector / Unit ID
+# Allow the user to customise the Inspector/Unit ID
 custom_unit = st.sidebar.text_input(
     "Unit / Inspector ID:",
     value=current_unit_id,
     help=(
-        "Each device gets an automatic unique ID. "
-        "Type a custom name (e.g. Patrol_Unit_1) "
-        "to tag your device."
+        "Each session gets an automatically generated ID. "
+        "You can enter a custom name, such as Patrol_Unit_1, "
+        "to identify your inspection unit."
     )
 )
 
-
-# Update active device ID
-st.session_state["device_id"] = (
-    custom_unit.strip() or current_unit_id
-)
+# Update the active device ID
+active_unit_id = custom_unit.strip() or current_unit_id
+st.session_state["device_id"] = active_unit_id
 
 
 # ---------------------------------------------------------
-# 4. DATA VISIBILITY MODE
+# Data Visibility Mode
 # ---------------------------------------------------------
 
 view_mode = st.sidebar.radio(
@@ -76,45 +73,26 @@ view_mode = st.sidebar.radio(
         "All Units (Global Admin View)"
     ],
     help=(
-        "Select 'My Unit Data Only' to isolate data "
-        "to your device, or 'All Units' to view "
-        "global inspection data."
+        "Select 'My Unit Data Only' to view records "
+        "belonging to your unit."
     )
 )
 
-
-show_all = (
-    view_mode == "All Units (Global Admin View)"
-)
+show_all = view_mode == "All Units (Global Admin View)"
 
 st.session_state["show_all_data"] = show_all
 
-
-# ---------------------------------------------------------
-# 5. ACTIVE UNIT INFORMATION
-# ---------------------------------------------------------
-
 st.sidebar.markdown("---")
 
-active_id = st.session_state["device_id"]
-
-mode_label = (
-    "🌐 Global Admin"
-    if show_all
-    else "🔒 Local Unit Only"
-)
-
 st.sidebar.info(
-    f"""
-    **Active ID:** `{active_id}`
-
-    **Mode:** {mode_label}
-    """
+    f"**Active ID:** `{active_unit_id}`\n\n"
+    f"**Mode:** "
+    f"{'🌐 Global Admin' if show_all else '🔒 Local Unit Only'}"
 )
 
 
 # ---------------------------------------------------------
-# 6. MAIN DASHBOARD OVERVIEW
+# Main Dashboard Overview
 # ---------------------------------------------------------
 
 st.title(
@@ -123,9 +101,8 @@ st.title(
 
 st.markdown(
     """
-    Welcome to **MARG KAVACH**, an automated road
-    condition evaluation system aligned with
-    **IRC:82-2023** standards.
+    Welcome to **MARG KAVACH**, an AI-based road condition
+    inspection and pothole severity assessment system.
 
     Use the sidebar navigation to access:
 
@@ -134,12 +111,16 @@ st.markdown(
     - **GIS Road Map**
     - **Maintenance Queue**
     - **Analytics**
+
+    The system is designed to support road inspection and
+    maintenance prioritisation for National Highways,
+    State Highways, urban roads and rural roads.
     """
 )
 
 
 # ---------------------------------------------------------
-# 7. LOAD DETECTION RECORDS
+# Load Inspection Records
 # ---------------------------------------------------------
 
 df = load_all_detections(
@@ -148,83 +129,64 @@ df = load_all_detections(
 
 
 # ---------------------------------------------------------
-# 8. KEY METRICS OVERVIEW
+# Key Metrics Overview
 # ---------------------------------------------------------
 
 col1, col2, col3, col4 = st.columns(4)
 
-
-# Total Defects Recorded
+# Total Defects
 with col1:
-
-    total_defects = (
-        len(df)
-        if not df.empty
-        else 0
-    )
-
+    total_defects = len(df)
     st.metric(
-        "Total Defects Recorded",
-        total_defects
+        label="Total Defects Recorded",
+        value=total_defects
     )
-
 
 # Urgent Hazards (P0)
 with col2:
-
-    p0_count = (
-        len(
-            df[
-                df["priority"].str.contains(
-                    "P0",
-                    na=False
-                )
-            ]
-        )
-        if not df.empty and "priority" in df.columns
-        else 0
-    )
+    if not df.empty and "priority" in df.columns:
+        p0_count = df["priority"].astype(str).str.contains(
+            "P0",
+            case=False,
+            na=False
+        ).sum()
+    else:
+        p0_count = 0
 
     st.metric(
-        "Urgent Hazards (P0)",
-        p0_count
+        label="Urgent Hazards (P0)",
+        value=int(p0_count)
     )
 
-
-# Total Potholes Counted
+# Total Potholes
 with col3:
-
-    potholes_sum = (
-        int(df["pothole_count"].sum())
-        if not df.empty and "pothole_count" in df.columns
-        else 0
-    )
+    if not df.empty and "pothole_count" in df.columns:
+        potholes_sum = pd.to_numeric(
+            df["pothole_count"],
+            errors="coerce"
+        ).fillna(0).sum()
+    else:
+        potholes_sum = 0
 
     st.metric(
-        "Total Potholes Counted",
-        potholes_sum
+        label="Total Potholes Counted",
+        value=int(potholes_sum)
     )
-
 
 # Pending Verification
 with col4:
-
-    pending_count = (
-        len(
-            df[
-                df["status"].str.contains(
-                    "Pending",
-                    na=False
-                )
-            ]
-        )
-        if not df.empty and "status" in df.columns
-        else 0
-    )
+    if not df.empty and "status" in df.columns:
+        pending_count = df["status"].astype(str).str.contains(
+            "Pending",
+            case=False,
+            na=False
+        ).sum()
+    else:
+        pending_count = 0
 
     st.metric(
-        "Pending Verification",
-        pending_count
+        label="Pending Verification",
+        value=int(pending_count)
     )
 
 
@@ -232,19 +194,17 @@ st.markdown("---")
 
 
 # ---------------------------------------------------------
-# 9. RECENT INSPECTION LOGS
+# Recent Inspection Logs
 # ---------------------------------------------------------
 
-unit_label = (
-    "Global View"
-    if show_all
-    else f"Unit: {active_id}"
-)
+if show_all:
+    table_title = "📋 Recent Inspection Logs (Global View)"
+else:
+    table_title = (
+        f"📋 Recent Inspection Logs (Unit: {active_unit_id})"
+    )
 
-st.subheader(
-    f"📋 Recent Inspection Logs ({unit_label})"
-)
-
+st.subheader(table_title)
 
 if not df.empty:
 
@@ -259,7 +219,7 @@ if not df.empty:
         "status"
     ]
 
-    # Select only columns available in the database
+    # Display only columns available in the database
     available_columns = [
         column
         for column in display_columns
@@ -273,21 +233,19 @@ if not df.empty:
     )
 
 else:
-
     st.info(
         "No inspection records found for this unit. "
-        "Upload an image or start live monitoring "
-        "to log data!"
+        "Upload an image or start live monitoring to log data!"
     )
 
 
 # ---------------------------------------------------------
-# 10. DASHBOARD FOOTER
+# Footer
 # ---------------------------------------------------------
 
 st.markdown("---")
 
 st.caption(
     "MARG KAVACH | AI-Based Road Defect Inspection "
-    "& Maintenance Monitoring System"
+    "& Maintenance Prioritisation System"
 )
