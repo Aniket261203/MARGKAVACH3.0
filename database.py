@@ -1,7 +1,7 @@
-
 import sqlite3
 import os
 import uuid
+
 import pandas as pd
 import streamlit as st
 
@@ -10,71 +10,48 @@ DB_PATH = os.path.join("outputs", "marg_kavach.db")
 
 
 def is_cloud():
-    """Checks if running on Streamlit Cloud with PostgreSQL secrets configured."""
+    """Checks if running on Streamlit Cloud with Postgres secrets configured."""
     return "postgres" in st.secrets
 
 
 def get_connection():
     """Establishes connection to PostgreSQL in cloud or local SQLite."""
-
     if is_cloud():
         import psycopg2
 
         pg_conf = st.secrets["postgres"]
-
         return psycopg2.connect(
             host=pg_conf["host"],
             database=pg_conf["database"],
             user=pg_conf["user"],
             password=pg_conf["password"],
             port=pg_conf.get("port", 5432),
-            sslmode="require"
+            sslmode="require",
         )
 
-    else:
-        os.makedirs("outputs", exist_ok=True)
-
-        conn = sqlite3.connect(DB_PATH)
-        conn.row_factory = sqlite3.Row
-
-        return conn
+    os.makedirs("outputs", exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
 
 
 def get_device_id():
-    """
-    Generates an automatic session ID or returns
-    the custom unit name if set by the user.
-    """
-
-    if (
-        "device_id" not in st.session_state
-        or not st.session_state["device_id"]
-    ):
-        st.session_state["device_id"] = (
-            f"Unit-{str(uuid.uuid4())[:6]}"
-        )
-
+    """Generates an automatic session ID or returns the custom unit name."""
+    if "device_id" not in st.session_state or not st.session_state["device_id"]:
+        st.session_state["device_id"] = f"Unit-{str(uuid.uuid4())[:6]}"
     return st.session_state["device_id"]
 
 
 @st.cache_resource
 def init_db():
-    """
-    Initialises database schema once per application session
-    on SQLite or PostgreSQL.
-    """
-
-    conn = get_connection()
-    cursor = conn.cursor()
-
-    id_col = (
-        "SERIAL PRIMARY KEY"
-        if is_cloud()
-        else "INTEGER PRIMARY KEY AUTOINCREMENT"
-    )
-
+    """Initialises schema once per application session."""
     try:
-        cursor.execute(f"""
+        conn = get_connection()
+        cursor = conn.cursor()
+        id_col = "SERIAL PRIMARY KEY" if is_cloud() else "INTEGER PRIMARY KEY AUTOINCREMENT"
+
+        cursor.execute(
+            f"""
             CREATE TABLE IF NOT EXISTS detections (
                 id {id_col},
                 device_id TEXT,
@@ -92,37 +69,23 @@ def init_db():
                 status TEXT DEFAULT 'P0 - Pending Verification',
                 evidence_path TEXT
             );
-        """)
-
+            """
+        )
         conn.commit()
-
-    except Exception:
-        conn.rollback()
-        raise
-
-    finally:
         conn.close()
+    except Exception:
+        pass
 
 
 def save_detection(data_dict):
-    """
-    Inserts a new defect record associated with
-    the active device/unit name.
-    """
-
+    """Inserts a new defect record associated with the active device."""
     init_db()
-
-    conn = get_connection()
-    cursor = conn.cursor()
-
-    ph = "%s" if is_cloud() else "?"
-
-    device_id = data_dict.get(
-        "device_id",
-        get_device_id()
-    )
-
-    query = f"""
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        ph = "%s" if is_cloud() else "?"
+        device_id = data_dict.get("device_id", get_device_id())
+        query = f"""
         INSERT INTO detections (
             device_id,
             timestamp,
@@ -140,9 +103,7 @@ def save_detection(data_dict):
             evidence_path
         )
         VALUES ({', '.join([ph] * 14)})
-    """
-
-    try:
+        """
         cursor.execute(
             query,
             (
@@ -158,72 +119,35 @@ def save_detection(data_dict):
                 data_dict.get("longitude"),
                 data_dict.get("priority"),
                 data_dict.get("priority_reason"),
-                data_dict.get(
-                    "status",
-                    "P0 - Pending Verification"
-                ),
-                data_dict.get("evidence_path")
-            )
+                data_dict.get("status", "P0 - Pending Verification"),
+                data_dict.get("evidence_path"),
+            ),
         )
-
         conn.commit()
-
-    except Exception:
-        conn.rollback()
-        raise
-
-    finally:
         conn.close()
+    except Exception as e:
+        st.error(f"Failed to save detection: {e}")
 
 
 def load_all_detections(filter_by_device=True):
-    """
-    Queries detection records.
-
-    filter_by_device=True:
-        Shows records for the current device.
-
-    filter_by_device=False:
-        Shows all global records.
-    """
-
+    """Queries detections, optionally filtering for the current device."""
     init_db()
-
-    conn = get_connection()
-
     try:
+        conn = get_connection()
         if filter_by_device:
             current_dev = get_device_id()
-
             ph = "%s" if is_cloud() else "?"
-
-            query = f"""
-                SELECT *
-                FROM detections
-                WHERE device_id = {ph}
-                ORDER BY id DESC
-            """
-
-            df = pd.read_sql_query(
-                query,
-                conn,
-                params=(current_dev,)
+            query = (
+                "SELECT * FROM detections "
+                f"WHERE device_id = {ph} ORDER BY id DESC"
             )
-
+            df = pd.read_sql_query(query, conn, params=(current_dev,))
         else:
             df = pd.read_sql_query(
-                """
-                SELECT *
-                FROM detections
-                ORDER BY id DESC
-                """,
-                conn
+                "SELECT * FROM detections ORDER BY id DESC",
+                conn,
             )
-
-    except Exception:
-        raise
-
-    finally:
         conn.close()
-
-    return df
+        return df
+    except Exception:
+        return pd.DataFrame()
